@@ -3,7 +3,7 @@ local TeleportService = game:GetService("TeleportService")
 local TweenService = game:GetService("TweenService")
 local LocalPlayer = Players.LocalPlayer
 
-local CUSTOM_URL = ""
+local CUSTOM_URL = "https://files.catbox.moe/ys1vc5.txt"
 local CONFIG_FILE = "AutoLoadEnabled.txt"
 local JOBID_FILE = "LastServerJobId.txt"
 local LANG_FILE = "NhatWinLang.txt"
@@ -880,6 +880,10 @@ Panel.InputBegan:Connect(function(input)
         dragInput = input
     end
 end)
+
+local function resolveGuiHost()
+    return gethui and gethui() or LocalPlayer:WaitForChild("PlayerGui")
+end
 
 queueScript()
 getfenv().UE_GUI_HOST = resolveGuiHost
