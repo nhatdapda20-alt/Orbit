@@ -494,6 +494,108 @@ local HUB_VI = {
     ["grenade launcher..."] = "Súng phóng lựu..."
 }
 
+HUB_VI["targeting"] = "Nhắm mục tiêu"
+HUB_VI["Main Color"] = "Màu chính"
+HUB_VI["Accent Color"] = "Màu nhấn"
+HUB_VI["Background Color"] = "Màu nền"
+HUB_VI["Outline Color"] = "Màu viền"
+HUB_VI["Text Color"] = "Màu chữ"
+HUB_VI["Risk Text Color"] = "Màu chữ cảnh báo"
+HUB_VI["Theme list"] = "Danh sách chủ đề"
+HUB_VI["Item Color"] = "Màu vật phẩm"
+HUB_VI["Unnamed Enhancements"] = "Cải tiến Unnamed"
+HUB_VI["color end"] = "Màu cuối"
+HUB_VI["color middle"] = "Màu giữa"
+HUB_VI["color start"] = "Màu đầu"
+HUB_VI["blocked by riot shield"] = "Bị khiên chặn"
+HUB_VI["explode on impact"] = "Nổ khi chạm"
+HUB_VI["explode on throw"] = "Nổ khi ném"
+HUB_VI["remove fuse"] = "Bỏ ngòi nổ"
+HUB_VI["knife"] = "Dao"
+HUB_VI["melee"] = "Cận chiến"
+HUB_VI["secondary"] = "Phụ"
+HUB_VI["swap weapons when empty"] = "Đổi vũ khí khi hết đạn"
+HUB_VI["attackers"] = "Kẻ tấn công"
+HUB_VI["voided players"] = "Người chơi trong hư không"
+HUB_VI["tint color"] = "Màu phủ"
+HUB_VI["decay color"] = "Màu tàn"
+HUB_VI["skybox"] = "Bầu trời"
+HUB_VI["sun"] = "Mặt trời"
+HUB_VI["moon"] = "Mặt trăng"
+HUB_VI["stars"] = "Sao"
+HUB_VI["camera"] = "Camera"
+HUB_VI["lighting"] = "Ánh sáng"
+HUB_VI["default"] = "Mặc định"
+HUB_VI["healthbar end"] = "Cuối thanh máu"
+HUB_VI["healthbar middle"] = "Giữa thanh máu"
+HUB_VI["healthbar start"] = "Đầu thanh máu"
+HUB_VI["solid color"] = "Màu đơn"
+HUB_VI["gradient"] = "Chuyển màu"
+HUB_VI["rainbow"] = "Cầu vồng"
+HUB_VI["health text"] = "Chữ máu"
+HUB_VI["upper"] = "Chữ hoa"
+HUB_VI["lower"] = "Chữ thường"
+HUB_VI["full"] = "Đầy đủ"
+HUB_VI["minimal"] = "Tối giản"
+HUB_VI["name color"] = "Màu tên"
+HUB_VI["distance color"] = "Màu khoảng cách"
+HUB_VI["override appearance"] = "Ghi đè ngoại hình"
+HUB_VI["material customization"] = "Tùy chỉnh chất liệu"
+HUB_VI["outline customization"] = "Tùy chỉnh viền"
+HUB_VI["tracer customization"] = "Tùy chỉnh vệt đạn"
+HUB_VI["fill customization"] = "Tùy chỉnh lấp đầy"
+HUB_VI["customization"] = "Tùy chỉnh"
+HUB_VI["through walls"] = "Xuyên tường"
+HUB_VI["pulse"] = "Nhịp đập"
+HUB_VI["fixed"] = "Cố định"
+HUB_VI["dynamic"] = "Động"
+HUB_VI["remove accessories from clone"] = "Bỏ phụ kiện trên bản sao"
+HUB_VI["stack damage together"] = "Cộng dồn sát thương"
+HUB_VI["effect settings"] = "Cài đặt hiệu ứng"
+HUB_VI["target hud"] = "Bảng mục tiêu"
+HUB_VI["indicators"] = "Chỉ báo"
+HUB_VI["manipulated color"] = "Màu khi thao túng"
+HUB_VI["max ammo color"] = "Màu đạn tối đa"
+HUB_VI["max ammo"] = "Đạn tối đa"
+HUB_VI["ammo color"] = "Màu đạn"
+HUB_VI["reserve color"] = "Màu đạn dự trữ"
+HUB_VI["empty color"] = "Màu khi hết"
+HUB_VI["divider color"] = "Màu ngăn cách"
+HUB_VI["crosshair"] = "Tâm ngắm"
+HUB_VI["line one color"] = "Màu đường 1"
+HUB_VI["line two color"] = "Màu đường 2"
+HUB_VI["line three color"] = "Màu đường 3"
+HUB_VI["line four color"] = "Màu đường 4"
+HUB_VI["ragebot status color"] = "Màu trạng thái bot"
+HUB_VI["ragebot text color"] = "Màu chữ bot"
+HUB_VI["middle"] = "Giữa"
+HUB_VI["middle color"] = "Màu giữa"
+HUB_VI["start color"] = "Màu đầu"
+HUB_VI["end color"] = "Màu cuối"
+HUB_VI["second ban"] = "Cấm lần hai"
+HUB_VI["target"] = "Mục tiêu"
+HUB_VI["movement"] = "Di chuyển"
+HUB_VI["anti aim"] = "Chống ngắm"
+HUB_VI["disabled"] = "Đã tắt"
+HUB_VI["auto load"] = "Tự động tải"
+HUB_VI["loadout"] = "Bộ vũ khí"
+HUB_VI["ranked 1v1"] = "Xếp hạng 1v1"
+HUB_VI["auto ban"] = "Tự động cấm"
+HUB_VI["mobile"] = "Di động"
+HUB_VI["virtual reality"] = "Thực tế ảo"
+HUB_VI["Menu bind"] = "Phím menu"
+HUB_VI["Text Length"] = "Độ dài chữ"
+HUB_VI["community configs"] = "Cấu hình cộng đồng"
+HUB_VI["in development"] = "Đang phát triển"
+HUB_VI["finisher"] = "Đòn kết liễu"
+HUB_VI["close"] = "Đóng"
+HUB_VI["right click a weapon to toggle the skin changer for it."] = "Chuột phải vào vũ khí để bật/tắt đổi skin."
+HUB_VI["Cosmetic Changer"] = "Đổi trang phục"
+HUB_VI["keybinds"] = "Phím tắt"
+HUB_VI["Toggle"] = "Bật/tắt"
+HUB_VI["Hold"] = "Giữ"
+HUB_VI["Always"] = "Luôn bật"
+
 local HUB_EN = {}
 for k, v in pairs(HUB_VI) do
     HUB_EN[v] = k
@@ -883,6 +985,107 @@ end)
 
 local function resolveGuiHost()
     return gethui and gethui() or LocalPlayer:WaitForChild("PlayerGui")
+end
+do
+    local viLower = {}
+    for k, v in pairs(HUB_VI) do viLower[k:lower()] = v end
+
+    local function lookup(s)
+        return HUB_VI[s] or viLower[s:lower()]
+    end
+
+    local function translate(s)
+        local hit = lookup(s)
+        if hit then return hit end
+        local key, name, mode = s:match("^(%[.-%]) (.-) %((%a+)%)$")
+        if key then
+            return key .. " " .. (lookup(name) or name) .. " (" .. (lookup(mode) or mode) .. ")"
+        end
+        local label, rest = s:match("^([^:]+): (.+)$")
+        if label and lookup(label) then
+            return lookup(label) .. ": " .. (lookup(rest) or rest)
+        end
+        if s:find(",", 1, true) then
+            local parts, changed = {}, false
+            for part in s:gmatch("[^,]+") do
+                local trimmed = part:match("^%s*(.-)%s*$")
+                if trimmed ~= "" then
+                    local t = lookup(trimmed)
+                    changed = changed or t ~= nil
+                    table.insert(parts, t or trimmed)
+                end
+            end
+            if changed then
+                return table.concat(parts, ", ") .. (s:match(",%s*%.*$") or "")
+            end
+        end
+        return s
+    end
+
+    local records = setmetatable({}, { __mode = "k" })
+    local hooked = setmetatable({}, { __mode = "k" })
+    local viFont
+
+    local function apply(obj)
+        local rec = records[obj]
+        local text = obj.Text
+        local source = (rec and text == rec.shown) and rec.source or text
+        local shown = lang == "vi" and translate(source) or source
+        if shown == source then
+            if rec then
+                records[obj] = nil
+                obj.FontFace = rec.font
+                if text == rec.shown then obj.Text = source end
+            end
+            return
+        end
+        records[obj] = { source = source, shown = shown, font = rec and rec.font or obj.FontFace }
+        if shown:find("[\128-\255]") then
+            viFont = viFont or Font.fromEnum(Enum.Font.Gotham)
+            if obj.FontFace ~= viFont then obj.FontFace = viFont end
+        end
+        if text ~= shown then obj.Text = shown end
+    end
+
+    local function hook(obj)
+        if hooked[obj] or not (obj:IsA("TextLabel") or obj:IsA("TextButton")) then return end
+        hooked[obj] = true
+        obj:GetPropertyChangedSignal("Text"):Connect(function() apply(obj) end)
+        obj:GetPropertyChangedSignal("FontFace"):Connect(function() apply(obj) end)
+        apply(obj)
+    end
+
+    getfenv().SEVENX_SET_LANG = function(code)
+        lang = code == "en" and "en" or "vi"
+        saveLang()
+        AlLabel.Text = tr("autoLoad")
+        RjLabel.Text = tr("rejoin")
+        LangLabel.Text = tr("language")
+        SettingsBtn.Text = tr("settings")
+        ViStroke.Color = lang == "vi" and T.Accent or T.Outline
+        ViStroke.Transparency = lang == "vi" and 0 or 0.2
+        EnStroke.Color = lang == "en" and T.Accent or T.Outline
+        EnStroke.Transparency = lang == "en" and 0 or 0.2
+    end
+
+    task.spawn(function()
+        local root
+        repeat
+            task.wait(0.25)
+            local library = getfenv().Library
+            root = library and library.ScreenGui
+        until root
+        root.DescendantAdded:Connect(hook)
+        for _, obj in ipairs(root:GetDescendants()) do hook(obj) end
+        local shownLang = lang
+        while root.Parent do
+            task.wait(0.25)
+            if lang ~= shownLang then
+                shownLang = lang
+                for obj in pairs(hooked) do apply(obj) end
+            end
+        end
+    end)
 end
 
 queueScript()
@@ -18324,12 +18527,12 @@ local function directEntry(...)
         sharedSlot1_91.current = sharedSlot1_91.current(sharedSlot1_92.current, sharedSlot1_93.current)
         sharedSlot1_90.current.settings = sharedSlot1_91.current
         do
-            local sevenxDefaultLang = "中文"
+            local sevenxDefaultLang = "Tiếng Việt"
             do
                 local sevenxOk, sevenxContent = pcall(function()
                     if isfile and readfile then
-                        if isfile("7XwinLang.txt") then
-                            return readfile("7XwinLang.txt")
+                        if isfile("NhatWinLang.txt") then
+                            return readfile("NhatWinLang.txt")
                         end
                     end
                     return nil
@@ -18342,12 +18545,12 @@ local function directEntry(...)
             local sevenxLangTab = sevenxBox:AddTab("language")
             sevenxLangTab:AddDropdown("sevenx_language", {
                 Text = "language",
-                Values = { "中文", "English" },
+                Values = { "Tiếng Việt", "English" },
                 Default = sevenxDefaultLang,
                 Callback = function(sevenxValue)
                     local sevenxHandler = getfenv().SEVENX_SET_LANG
                     if sevenxHandler then
-                        sevenxHandler(sevenxValue == "English" and "en" or "zh")
+                        sevenxHandler(sevenxValue == "English" and "en" or "vi")
                     end
                 end,
             })
