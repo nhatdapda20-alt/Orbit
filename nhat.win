@@ -1,9 +1,17 @@
+local env = getgenv and getgenv() or _G
+if env.NhatWinLoadedJob == game.JobId then
+    warn("[NhatWin] Already running in this server, second run skipped")
+    return
+end
+env.NhatWinLoadedJob = game.JobId
+
 local Players = game:GetService("Players")
 local TeleportService = game:GetService("TeleportService")
 local TweenService = game:GetService("TweenService")
 local LocalPlayer = Players.LocalPlayer
 
-local CUSTOM_URL = "https://files.catbox.moe/ys1vc5.txt"
+local CUSTOM_URL = "https://raw.githubusercontent.com/nhatdapda20-alt/Orbit/refs/heads/main/nhat.win"
+local SCRIPT_FILE = "NhatWin.lua"
 local CONFIG_FILE = "AutoLoadEnabled.txt"
 local JOBID_FILE = "LastServerJobId.txt"
 local LANG_FILE = "NhatWinLang.txt"
@@ -625,21 +633,27 @@ local function getLoaderCode()
             repeat task.wait(0.5) until lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
             task.wait(1.5)
             local url = "%s"
-            if #url > 0 then
-                local success, err = pcall(function()
-                    loadstring(game:HttpGet(url))()
-                end)
-                if not success then
-                    warn("[AutoLoad] Failed to load: " .. tostring(err))
+            local file = "%s"
+            local success, err = pcall(function()
+                local source
+                if #url > 0 then
+                    source = game:HttpGet(url)
+                elseif isfile and readfile and isfile(file) then
+                    source = readfile(file)
+                else
+                    error("missing " .. file .. " in the executor workspace folder")
                 end
+                assert(loadstring(source))()
+            end)
+            if not success then
+                warn("[AutoLoad] Failed to load: " .. tostring(err))
             end
         end)
-    ]], CUSTOM_URL)
+    ]], CUSTOM_URL, SCRIPT_FILE)
 end
 
 local function queueScript()
     if not isEnabled then return end
-    if #CUSTOM_URL == 0 then return end
     local code = getLoaderCode()
     if queue_on_teleport then pcall(queue_on_teleport, code)
     elseif syn and syn.queue_on_teleport then pcall(syn.queue_on_teleport, code)
