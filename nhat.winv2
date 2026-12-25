@@ -1,4 +1,3 @@
-warn("[NhatWin] build: counter-fix2")
 local env = getgenv and getgenv() or _G
 if env.UE_LOADED or env.__UEDEOBF_TEARDOWN then
     local message = "An older copy is still loaded. Close Roblox completely, then run once."
@@ -14,615 +13,12 @@ if env.NhatWinLoadedJob == game.JobId then
 end
 env.NhatWinLoadedJob = game.JobId
 
--- counter ragebot (added): module is published on the script environment, menu/context hooks below use it
-getfenv().NhatCounter = (function()
---[[
-    CounterRagebot - detects duel opponents whose replicated position matches
-    the void / desync behaviour of the ragebot in nhat.winv1, and reacts.
-
-    Layout
-      Core     pure logic (no Roblox API): box math, state classification, Tracker.
-      Adapter  Roblox side: sampling players, arena bounds, actions, Linoria menu.
-      Return   a table with build_menu(tabbox), start(), stop(), snapshot(), Core.
-
-    Written in the common subset of Lua 5.4 and Luau so Core can be tested
-    outside Roblox. Roblox globals are touched only inside functions that run
-    after build_menu().
-
-    Provenance (all read from nhat.winv1, none observed in a live game):
-      FAR_DISTANCE     ragebot_select_priority_impl, line 1187:
-                       HumanoidRootPart.Position.Magnitude > 1000000 = "voided".
-      arena paths      ragebot_compute_map_positions, lines 1355-1366:
-                       duel.Map.Model.Barriers / Spawns.
-      duel list        lines 34678-34679: duel_cache.list = duelers by player,
-                       duel_cache.current = current duel (empty table outside a duel).
-      ally flag        line 1183: playerData._is_ally.
-      priority hook    lines 1857 / 2071: context.utility:add_ragebot_priority(player).
-      floor hide       ragebot_update_scaled_value3, lines 1977-1990: with floor hide active the
-                       hub writes serverValue = position 5 studs lower, rotated 90 degrees.
-                       The evade feature only raises the flag getfenv().NhatCounterEvade, which
-                       the patched hub function reads. Whether this makes an opponent's shots
-                       miss depends on server-side hit validation, which has not been read.
-    Uncalibrated values (marked below) are placeholders until measured in game.
-]]
-
-local CounterRagebot = {}
-
-----------------------------------------------------------------------------
--- Config
-----------------------------------------------------------------------------
-local Config = {
-    FAR_DISTANCE = 1000000,      -- measured from the hub code, see header
-    SAMPLE_INTERVAL = 1 / 30,    -- UNCALIBRATED: sampling period in seconds
-    MIN_DT = 1 / 120,            -- UNCALIBRATED: ignore speed from closer samples
-    MAX_DT = 1.0,                -- UNCALIBRATED: ignore speed across longer gaps
-    -- Menu defaults. Every one is UNCALIBRATED; tune with snapshot().
-    -- Event-count default 4 is derived from the hub's own void-spam cycle
-    -- (hide 0.25 s + attack 0.1 s, lines 1451-1486); opponents' settings are unknown.
-    DEFAULT_WINDOW = 3,          -- seconds of history used for event counting
-    DEFAULT_MIN_EVENTS = 4,      -- events inside the window needed to flag
-    DEFAULT_HOLD = 10,           -- seconds a flag stays after the last evidence
-    DEFAULT_MARGIN = 10,         -- studs added around the barrier box
-    DEFAULT_MAX_SPEED = 250,     -- studs/second above which a move counts as a jump
-    ARENA_RETRY_SECONDS = 1,     -- retry interval while Barriers are not loaded
-}
-
-----------------------------------------------------------------------------
--- Core (pure)
-----------------------------------------------------------------------------
-local Core = {}
-
-function Core.isFinite(n)
-    return type(n) == "number" and n == n and n ~= math.huge and n ~= -math.huge
-end
-
--- pos is a plain table {x=, y=, z=}
-function Core.validPosition(p)
-    return type(p) == "table" and Core.isFinite(p.x) and Core.isFinite(p.y) and Core.isFinite(p.z)
-end
-
-function Core.magnitude(p)
-    return math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z)
-end
-
-function Core.distance(a, b)
-    local dx, dy, dz = a.x - b.x, a.y - b.y, a.z - b.z
-    return math.sqrt(dx * dx + dy * dy + dz * dz)
-end
-
-function Core.newBox()
-    return { minX = math.huge, minY = math.huge, minZ = math.huge,
-             maxX = -math.huge, maxY = -math.huge, maxZ = -math.huge, points = 0 }
-end
-
--- returns true when the point was finite and accepted
-function Core.growBox(box, x, y, z)
-    if not (Core.isFinite(x) and Core.isFinite(y) and Core.isFinite(z)) then
-        return false
-    end
-    if x < box.minX then box.minX = x end
-    if y < box.minY then box.minY = y end
-    if z < box.minZ then box.minZ = z end
-    if x > box.maxX then box.maxX = x end
-    if y > box.maxY then box.maxY = y end
-    if z > box.maxZ then box.maxZ = z end
-    box.points = box.points + 1
-    return true
-end
-
-function Core.boxContains(box, p, margin)
-    margin = margin or 0
-    return p.x >= box.minX - margin and p.x <= box.maxX + margin
-        and p.y >= box.minY - margin and p.y <= box.maxY + margin
-        and p.z >= box.minZ - margin and p.z <= box.maxZ + margin
-end
-
--- "far" | "inside" | "outside" | "unknown" (no arena known)
-function Core.classify(p, arena, farDistance, margin)
-    if Core.magnitude(p) > farDistance then
-        return "far"
-    end
-    if not arena or arena.points == 0 then
-        return "unknown"
-    end
-    if Core.boxContains(arena, p, margin) then
-        return "inside"
-    end
-    return "outside"
-end
-
-local function prune(list, cutoff)
-    while #list > 0 and list[1] < cutoff do
-        table.remove(list, 1)
-    end
-end
-
-local Tracker = {}
-Tracker.__index = Tracker
-
--- cfg fields: window, minEvents, hold, maxSpeed, useJumps, useFlicker,
---             farDistance, minDt, maxDt (read on every feed, so they can change live)
-function Tracker.new(cfg)
-    return setmetatable({ cfg = cfg, entries = {} }, Tracker)
-end
-
-function Tracker:reset(key)
-    self.entries[key] = nil
-end
-
-function Tracker:clear()
-    self.entries = {}
-end
-
-local function newEntry()
-    return {
-        flips = {}, jumps = {},
-        lastAway = nil, lastPos = nil, lastT = nil, lastState = nil,
-        lastFarT = nil, peakSpeed = 0,
-        flaggedUntil = 0, reason = nil, announced = false,
-    }
-end
-
--- Feed one sample. Returns nil for an invalid sample, otherwise
--- { flagged, isNew, reason, peakSpeed, state }.
-function Tracker:feed(key, now, pos, state)
-    if not Core.isFinite(now) or not Core.validPosition(pos) then
-        return nil
-    end
-    local cfg = self.cfg
-    local e = self.entries[key]
-    if not e then
-        e = newEntry()
-        self.entries[key] = e
-    end
-
-    -- jump signal: speed between two consecutive samples, both near
-    if e.lastPos and e.lastT and e.lastState ~= "far" and state ~= "far" then
-        local dt = now - e.lastT
-        if dt >= cfg.minDt and dt <= cfg.maxDt then
-            local speed = Core.distance(pos, e.lastPos) / dt
-            if speed > e.peakSpeed then
-                e.peakSpeed = speed
-            end
-            if cfg.useJumps and speed > cfg.maxSpeed then
-                e.jumps[#e.jumps + 1] = now
-            end
-        end
-    end
-
-    -- inside/outside flicker signal
-    local away = (state == "far" or state == "outside")
-    if cfg.useFlicker and e.lastAway ~= nil and away ~= e.lastAway then
-        e.flips[#e.flips + 1] = now
-    end
-    e.lastAway = away
-    e.lastPos, e.lastT, e.lastState = pos, now, state
-    if state == "far" then
-        e.lastFarT = now
-    end
-
-    local cutoff = now - cfg.window
-    prune(e.flips, cutoff)
-    prune(e.jumps, cutoff)
-
-    local reason
-    if e.lastFarT and now - e.lastFarT <= cfg.window then
-        reason = "far"
-    elseif #e.jumps >= cfg.minEvents then
-        reason = "jumps"
-    elseif #e.flips >= cfg.minEvents then
-        reason = "flicker"
-    end
-    if reason then
-        e.flaggedUntil = now + cfg.hold
-        e.reason = reason
-    end
-
-    local flagged = now < e.flaggedUntil
-    local isNew = false
-    if flagged and not e.announced then
-        e.announced = true
-        isNew = true
-    elseif not flagged then
-        e.announced = false
-    end
-    return { flagged = flagged, isNew = isNew, reason = e.reason,
-             peakSpeed = e.peakSpeed, state = state }
-end
-
-Core.Tracker = Tracker
-Core.Config = Config
-
-----------------------------------------------------------------------------
--- Adapter (Roblox side)
-----------------------------------------------------------------------------
-local ACTION_NOTIFY = "notify"
-local ACTION_PRIORITY = "auto priority"
-local ACTION_HIGHLIGHT = "highlight"
-
-local trackerCfg = {
-    window = Config.DEFAULT_WINDOW, minEvents = Config.DEFAULT_MIN_EVENTS,
-    hold = Config.DEFAULT_HOLD, maxSpeed = Config.DEFAULT_MAX_SPEED,
-    useJumps = true, useFlicker = true,
-    farDistance = Config.FAR_DISTANCE, minDt = Config.MIN_DT, maxDt = Config.MAX_DT,
-}
-local tracker = Tracker.new(trackerCfg)
-
-local menuBuilt = false
-local connection
-local removingConnection
-local unloadRegistered = false
-local accumulator = 0
-local highlights = {}          -- [player] = Highlight instance
-local arenaCache = { duel = nil, box = nil, builtAt = -math.huge }
-local lastStates = {}          -- [player] = last verdict, for snapshot()
-local warnedNoGuiHost = false
-local evadeOn = false          -- true while evasion is engaged
-local aaForced = false         -- true when we switched anti_aim_enabled on ourselves
-local aaPrev = nil             -- its value before we forced it
-
-local function readEnv()
-    return getfenv()
-end
-
-local function optionValue(options, name, default)
-    local option = options and options[name]
-    if option and option.Value ~= nil then
-        return option.Value
-    end
-    return default
-end
-
-local function destroyHighlight(player)
-    local h = highlights[player]
-    if h then
-        highlights[player] = nil
-        pcall(function() h:Destroy() end)
-    end
-end
-
-local function destroyAllHighlights()
-    for player in pairs(highlights) do
-        destroyHighlight(player)
-    end
-end
-
-local function buildArena(duel)
-    local ok, result = pcall(function()
-        local map = duel.Map
-        local model = map and map.Model
-        local barriers = model and model:FindFirstChild("Barriers")
-        if not barriers then
-            return nil
-        end
-        local box = Core.newBox()
-        for _, part in ipairs(barriers:GetDescendants()) do
-            if part:IsA("BasePart") then
-                local half = part.Size * 0.5
-                for sx = -1, 1, 2 do
-                    for sy = -1, 1, 2 do
-                        for sz = -1, 1, 2 do
-                            local corner = part.CFrame:PointToWorldSpace(
-                                Vector3.new(half.X * sx, half.Y * sy, half.Z * sz))
-                            Core.growBox(box, corner.X, corner.Y, corner.Z)
-                        end
-                    end
-                end
-            end
-        end
-        if box.points == 0 then
-            return nil
-        end
-        return box
-    end)
-    if ok then
-        return result
-    end
-    return nil
-end
-
-local function currentArena(duel, now)
-    if arenaCache.duel ~= duel then
-        arenaCache = { duel = duel, box = nil, builtAt = -math.huge }
-    end
-    if not arenaCache.box and now - arenaCache.builtAt >= Config.ARENA_RETRY_SECONDS then
-        arenaCache.builtAt = now
-        arenaCache.box = buildArena(duel)
-    end
-    return arenaCache.box
-end
-
-local function ensureHighlight(player, character)
-    local existing = highlights[player]
-    if existing and existing.Parent and existing.Adornee == character then
-        return
-    end
-    destroyHighlight(player)
-    local env = readEnv()
-    local hostFn = env.UE_GUI_HOST
-    local host = type(hostFn) == "function" and select(2, pcall(hostFn)) or nil
-    if typeof(host) ~= "Instance" then
-        if not warnedNoGuiHost then
-            warnedNoGuiHost = true
-            warn("[NhatWin] counter ragebot: no GUI host, highlight action skipped")
-        end
-        return
-    end
-    local ok, h = pcall(function()
-        local highlight = Instance.new("Highlight")
-        highlight.Adornee = character
-        highlight.FillColor = Color3.fromRGB(255, 60, 60)
-        highlight.OutlineColor = Color3.fromRGB(255, 255, 255)
-        highlight.FillTransparency = 0.6
-        highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-        highlight.Parent = host
-        return highlight
-    end)
-    if ok then
-        highlights[player] = h
-    end
-end
-
--- methods: map of method name -> bool ("floor hide", "anti aim")
-local function setEvade(env, want, methods, notify)
-    local toggle = env.Toggles and env.Toggles.anti_aim_enabled
-    if want and not evadeOn then
-        evadeOn = true
-        if methods["anti aim"] and toggle and type(toggle.SetValue) == "function" and not toggle.Value then
-            aaPrev = toggle.Value
-            aaForced = true
-            pcall(toggle.SetValue, toggle, true)
-        end
-        if notify then
-            pcall(function() env.Library:Notify("counter: evading flagged player") end)
-        end
-    elseif not want and evadeOn then
-        evadeOn = false
-        if aaForced then
-            aaForced = false
-            -- restore only if the user did not change it in the meantime
-            if toggle and toggle.Value == true then
-                pcall(toggle.SetValue, toggle, aaPrev)
-            end
-        end
-    end
-    if evadeOn then
-        env.NhatCounterEvade = methods["floor hide"] and true or nil
-    else
-        env.NhatCounterEvade = nil
-    end
-end
-
-local function runActions(env, context, player, verdict)
-    local actions = optionValue(env.Options, "counter_actions", {})
-    if actions[ACTION_NOTIFY] and verdict.isNew then
-        pcall(function()
-            env.Library:Notify("counter: " .. player.Name .. " looks like a ragebot (" .. tostring(verdict.reason) .. ")")
-        end)
-    end
-    if actions[ACTION_PRIORITY] and verdict.isNew then
-        local utility = context and context.utility
-        if utility and type(utility.add_ragebot_priority) == "function" then
-            pcall(function() utility:add_ragebot_priority(player) end)
-        end
-    end
-    if actions[ACTION_HIGHLIGHT] then
-        local character = player.Character
-        if character then
-            ensureHighlight(player, character)
-        end
-    end
-end
-
-local function releasePlayer(player)
-    tracker:reset(player)
-    lastStates[player] = nil
-    destroyHighlight(player)
-end
-
-local function step(dt)
-    accumulator = accumulator + dt
-    if accumulator < Config.SAMPLE_INTERVAL then
-        return
-    end
-    accumulator = 0
-
-    local env = readEnv()
-    local toggles, options = env.Toggles, env.Options
-    if not (toggles and toggles.counter_enabled and toggles.counter_enabled.Value) then
-        setEvade(env, false, {})
-        if next(highlights) ~= nil or next(tracker.entries) ~= nil then
-            destroyAllHighlights()
-            tracker:clear()
-            lastStates = {}
-        end
-        return
-    end
-
-    local context = env.NhatCounterContext
-    local duelCache = context and context.duel_cache
-    local duel = duelCache and duelCache.current
-    local list = duelCache and duelCache.list
-    -- a duel is active only when current carries a Map (current is {} outside duels)
-    if type(duel) ~= "table" or duel.Map == nil or type(list) ~= "table" then
-        setEvade(env, false, {})
-        if next(tracker.entries) ~= nil then
-            destroyAllHighlights()
-            tracker:clear()
-            lastStates = {}
-        end
-        return
-    end
-
-    trackerCfg.window = optionValue(options, "counter_window", Config.DEFAULT_WINDOW)
-    trackerCfg.minEvents = optionValue(options, "counter_min_events", Config.DEFAULT_MIN_EVENTS)
-    trackerCfg.hold = optionValue(options, "counter_hold", Config.DEFAULT_HOLD)
-    trackerCfg.maxSpeed = optionValue(options, "counter_max_speed", Config.DEFAULT_MAX_SPEED)
-    local margin = optionValue(options, "counter_margin", Config.DEFAULT_MARGIN)
-    local signals = optionValue(options, "counter_signals", {})
-    trackerCfg.useJumps = signals["jumps"] and true or false
-    trackerCfg.useFlicker = signals["flicker"] and true or false
-
-    local now = os.clock()
-    local anyFlagged = false
-    local arena = currentArena(duel, now)
-    local players = game:GetService("Players")
-    local localPlayer = players.LocalPlayer
-
-    for _, player in ipairs(players:GetPlayers()) do
-        if player ~= localPlayer then
-            local entry = list[player]
-            if not entry or entry._is_ally then
-                releasePlayer(player)
-            else
-                local character = player.Character
-                local root = character and character:FindFirstChild("HumanoidRootPart")
-                local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-                if not root or not humanoid or humanoid.Health <= 0 then
-                    releasePlayer(player)
-                else
-                    local position = root.Position
-                    local pos = { x = position.X, y = position.Y, z = position.Z }
-                    if Core.validPosition(pos) then
-                        local state = Core.classify(pos, arena, Config.FAR_DISTANCE, margin)
-                        local verdict = tracker:feed(player, now, pos, state)
-                        if verdict then
-                            lastStates[player] = verdict
-                            if verdict.flagged then
-                                anyFlagged = true
-                                runActions(env, context, player, verdict)
-                            else
-                                destroyHighlight(player)
-                            end
-                        end
-                    end
-                end
-            end
-        end
-    end
-
-    local evadeEnabled = toggles.counter_evade and toggles.counter_evade.Value
-    local actions = optionValue(options, "counter_actions", {})
-    setEvade(env, (evadeEnabled and anyFlagged) and true or false,
-        optionValue(options, "counter_evade_methods", {}), actions[ACTION_NOTIFY])
-end
-
-function CounterRagebot.stop()
-    if connection then
-        connection:Disconnect()
-        connection = nil
-    end
-    if removingConnection then
-        removingConnection:Disconnect()
-        removingConnection = nil
-    end
-    pcall(function() setEvade(readEnv(), false, {}) end)
-    destroyAllHighlights()
-    tracker:clear()
-    lastStates = {}
-    arenaCache = { duel = nil, box = nil, builtAt = -math.huge }
-    accumulator = 0
-end
-
-function CounterRagebot.start()
-    if connection then
-        return
-    end
-    local runService = game:GetService("RunService")
-    connection = runService.Heartbeat:Connect(function(dt)
-        local ok, err = pcall(step, dt)
-        if not ok then
-            warn("[NhatWin] counter ragebot step failed: " .. tostring(err))
-        end
-    end)
-    removingConnection = game:GetService("Players").PlayerRemoving:Connect(releasePlayer)
-    local library = readEnv().Library
-    if not unloadRegistered and type(library) == "table" and type(library.OnUnload) == "function" then
-        unloadRegistered = true
-        pcall(function() library:OnUnload(CounterRagebot.stop) end)
-    end
-end
-
--- tabbox: a Linoria tabbox (the one that holds the ragebot and priority tabs)
-function CounterRagebot.build_menu(tabbox)
-    if menuBuilt then
-        return
-    end
-    local tab = tabbox:AddTab("counter")
-    tab:AddToggle("counter_enabled", {
-        Text = "counter ragebot", Default = false,
-        Tooltip = "flags duel opponents whose position looks like a ragebot (void / desync)",
-    })
-    tab:AddDropdown("counter_actions", {
-        Text = "counter actions", Values = { ACTION_NOTIFY, ACTION_PRIORITY, ACTION_HIGHLIGHT },
-        Default = { ACTION_NOTIFY, ACTION_HIGHLIGHT }, Multi = true, AllowNull = true,
-        Tooltip = "what happens when a player is flagged; auto priority needs the ragebot",
-    })
-    tab:AddDropdown("counter_signals", {
-        Text = "counter signals", Values = { "flicker", "jumps" },
-        Default = { "flicker", "jumps" }, Multi = true, AllowNull = true,
-        Tooltip = "far-away positions are always checked; flicker = in/out of the arena, jumps = teleport-like moves",
-    })
-    tab:AddToggle("counter_evade", {
-        Text = "auto evade", Default = false,
-        Tooltip = "while a player is flagged, hide your server-side position (uses the hub's floor hide); effect against real shots is unverified",
-    })
-    tab:AddDropdown("counter_evade_methods", {
-        Text = "evade methods", Values = { "floor hide", "anti aim" },
-        Default = { "floor hide" }, Multi = true, AllowNull = true,
-        Tooltip = "anti aim turns your anti aim toggle on while evading and restores it afterwards",
-    })
-    tab:AddSlider("counter_window", {
-        Text = "event window", Default = Config.DEFAULT_WINDOW, Min = 1, Max = 10,
-        Rounding = 1, Suffix = "s", Compact = true,
-        Tooltip = "uncalibrated: history used when counting events",
-    })
-    tab:AddSlider("counter_min_events", {
-        Text = "events to flag", Default = Config.DEFAULT_MIN_EVENTS, Min = 2, Max = 12,
-        Rounding = 0, Compact = true,
-        Tooltip = "uncalibrated: flicker or jump events inside the window",
-    })
-    tab:AddSlider("counter_hold", {
-        Text = "flag hold time", Default = Config.DEFAULT_HOLD, Min = 3, Max = 30,
-        Rounding = 0, Suffix = "s", Compact = true,
-        Tooltip = "how long a flag stays after the last evidence",
-    })
-    tab:AddSlider("counter_max_speed", {
-        Text = "jump speed", Default = Config.DEFAULT_MAX_SPEED, Min = 50, Max = 1000,
-        Rounding = 0, Suffix = " st/s", Compact = true,
-        Tooltip = "uncalibrated: measure real peak speeds with NhatCounter.snapshot()",
-    })
-    tab:AddSlider("counter_margin", {
-        Text = "arena margin", Default = Config.DEFAULT_MARGIN, Min = 0, Max = 200,
-        Rounding = 0, Suffix = " st", Compact = true,
-        Tooltip = "uncalibrated: studs added around the barrier bounding box",
-    })
-    menuBuilt = true
-    CounterRagebot.start()
-end
-
--- Debug view: arena box and the last verdict per player.
-function CounterRagebot.snapshot()
-    local out = { arena = arenaCache.box, players = {} }
-    for player, verdict in pairs(lastStates) do
-        out.players[player.Name] = {
-            flagged = verdict.flagged, reason = verdict.reason,
-            state = verdict.state, peakSpeed = verdict.peakSpeed,
-        }
-    end
-    return out
-end
-
-CounterRagebot.Core = Core
-return CounterRagebot
-end)()
-
 local Players = game:GetService("Players")
 local TeleportService = game:GetService("TeleportService")
 local TweenService = game:GetService("TweenService")
 local LocalPlayer = Players.LocalPlayer
 
-local CUSTOM_URL = "https://raw.githubusercontent.com/nhatdapda20-alt/Orbit/refs/heads/main/nhat.winv2"
+local CUSTOM_URL = "https://raw.githubusercontent.com/nhatdapda20-alt/Orbit/refs/heads/main/nhat.win"
 local SCRIPT_FILE = "NhatWin.lua"
 local CONFIG_FILE = "AutoLoadEnabled.txt"
 local JOBID_FILE = "LastServerJobId.txt"
@@ -1188,22 +584,6 @@ HUB_VI["line three color"] = "Màu đường 3"
 HUB_VI["line four color"] = "Màu đường 4"
 HUB_VI["ragebot status color"] = "Màu trạng thái bot"
 HUB_VI["ragebot text color"] = "Màu chữ bot"
-HUB_VI["counter"] = "Phản công"
-HUB_VI["counter ragebot"] = "Chống bot điên"
-HUB_VI["counter actions"] = "Hành động phản công"
-HUB_VI["counter signals"] = "Dấu hiệu nhận diện"
-HUB_VI["notify"] = "Thông báo"
-HUB_VI["auto priority"] = "Tự ưu tiên"
-HUB_VI["flicker"] = "Nhấp nháy vị trí"
-HUB_VI["jumps"] = "Dịch chuyển đột ngột"
-HUB_VI["event window"] = "Khoảng thời gian xét"
-HUB_VI["events to flag"] = "Số sự kiện để gắn cờ"
-HUB_VI["flag hold time"] = "Thời gian giữ cờ"
-HUB_VI["jump speed"] = "Tốc độ dịch chuyển"
-HUB_VI["arena margin"] = "Lề đấu trường"
-HUB_VI["auto evade"] = "Tự né"
-HUB_VI["evade methods"] = "Cách né"
-HUB_VI["floor hide"] = "Trốn xuống sàn"
 HUB_VI["middle"] = "Giữa"
 HUB_VI["middle color"] = "Màu giữa"
 HUB_VI["start color"] = "Màu đầu"
@@ -1264,12 +644,10 @@ local function getLoaderCode()
             local file = "%s"
             local success, err = pcall(function()
                 local source
-                if isfile and readfile and isfile(file) then
-                    source = readfile(file)
-                    warn("[AutoLoad] source: local " .. file)
-                elseif #url > 0 then
+                if #url > 0 then
                     source = game:HttpGet(url)
-                    warn("[AutoLoad] source: URL (local file not found) " .. url)
+                elseif isfile and readfile and isfile(file) then
+                    source = readfile(file)
                 else
                     error("missing " .. file .. " in the executor workspace folder")
                 end
@@ -2477,7 +1855,6 @@ local function ragebot_initialize(
         end
     end
     context.utility.add_ragebot_priority = ragebot_add_priority
-    getfenv().NhatCounterContext = context
 
     local snapshotP581DuelCache = duelCache
     local snapshotP581Resolver = resolveEnemyTarget
@@ -2598,11 +1975,10 @@ local function ragebot_initialize(
     local snapshotP586Capture2 = antiAimFloorHideKeybind
     local snapshotP586Capture6 = floorHideOffset
     local function ragebot_update_scaled_value3()
-        local counterEvading = getfenv().NhatCounterEvade
-        if not antiAimFloorHide and not counterEvading then
+        if not antiAimFloorHide then
             return
         end
-        local neutralEnabled1 = counterEvading or snapshotP586Capture2:GetState()
+        local neutralEnabled1 = snapshotP586Capture2:GetState()
         if not neutralEnabled1 then
             return
         end
@@ -20518,15 +19894,6 @@ local function directEntry(...)
         sharedSlot1_98.current[2] = localSlot1_100
         sharedSlot1_97.current.Default = sharedSlot1_98.current
         sharedSlot1_94.current(sharedSlot1_95.current, sharedSlot1_96.current, sharedSlot1_97.current)
-        do
-            local counterApi = getfenv().NhatCounter
-            if counterApi then
-                local okCounter, errCounter = pcall(counterApi.build_menu, sharedSlot1_92.current)
-                if not okCounter then
-                    warn("[NhatWin] counter ragebot menu failed: " .. tostring(errCounter))
-                end
-            end
-        end
         sharedSlot1_92.current = sharedSlot1_90.current.world
         sharedSlot1_93.current = sharedSlot1_92.current
         sharedSlot1_92.current = sharedSlot1_92.current.AddLeftTabbox
@@ -28830,7 +28197,7 @@ local function directEntry(...)
           if not (not sharedSlot1_23.current) then
             sharedSlot1_23.current = getfenv().pcall
             sharedSlot1_24.current = getfenv().queue_on_teleport
-            sharedSlot1_25.current = "\t\tif (not isfile(\"LOAD_PERSISTENT\")) then\n\t\t\treturn;\n\t\tend;\n\t\tscript_key, SILENT = \"%s\", isfile(\"LOAD_SILENTLY\");\n\t\tif isfile(\"NhatWin.lua\") then loadstring(readfile(\"NhatWin.lua\"))(); return; end;\n\t\tloadstring(game:HttpGet(\"https://api.luarmor.net/files/v4/loaders/b6956594687d0095f5afdd3e2a2056ad.lua\"))();\n\t\t"
+            sharedSlot1_25.current = "\t\tif (not isfile(\"LOAD_PERSISTENT\")) then\n\t\t\treturn;\n\t\tend;\n\t\tscript_key, SILENT = \"%s\", isfile(\"LOAD_SILENTLY\");\n\t\tloadstring(game:HttpGet(\"https://api.luarmor.net/files/v4/loaders/b6956594687d0095f5afdd3e2a2056ad.lua\"))();\n\t\t"
             sharedSlot1_26.current = sharedSlot1_25.current
             sharedSlot1_25.current = sharedSlot1_25.current.format
             sharedSlot1_27.current = getfenv().script_key
@@ -30342,7 +29709,7 @@ local function directEntry(...)
             if not (not sharedSlot1_23.current) then
               sharedSlot1_23.current = getfenv().pcall
               sharedSlot1_24.current = getfenv().queue_on_teleport
-              sharedSlot1_25.current = "\t\tif (not isfile(\"LOAD_PERSISTENT\")) then\n\t\t\treturn;\n\t\tend;\n\t\tscript_key, SILENT = \"%s\", isfile(\"LOAD_SILENTLY\");\n\t\tif isfile(\"NhatWin.lua\") then loadstring(readfile(\"NhatWin.lua\"))(); return; end;\n\t\tloadstring(game:HttpGet(\"https://api.luarmor.net/files/v4/loaders/b6956594687d0095f5afdd3e2a2056ad.lua\"))();\n\t\t"
+              sharedSlot1_25.current = "\t\tif (not isfile(\"LOAD_PERSISTENT\")) then\n\t\t\treturn;\n\t\tend;\n\t\tscript_key, SILENT = \"%s\", isfile(\"LOAD_SILENTLY\");\n\t\tloadstring(game:HttpGet(\"https://api.luarmor.net/files/v4/loaders/b6956594687d0095f5afdd3e2a2056ad.lua\"))();\n\t\t"
               sharedSlot1_26.current = sharedSlot1_25.current
               sharedSlot1_25.current = sharedSlot1_25.current.format
               sharedSlot1_27.current = getfenv().script_key
@@ -38645,7 +38012,6 @@ local function directEntry(...)
                                                                                                                                                         end
                                                                                                                                                     end
                                                                                                                                                     context.utility.add_ragebot_priority = ragebot_add_priority
-                                                                                                                                                    getfenv().NhatCounterContext = context
                                                                                                                                                     local snapshotP581DuelCache = duelCache
                                                                                                                                                     local snapshotP581Resolver = resolveEnemyTarget
                                                                                                                                                     local snapshotP581Characters = characters
@@ -38761,11 +38127,10 @@ local function directEntry(...)
                                                                                                                                                     local snapshotP586Capture2 = antiAimFloorHideKeybind
                                                                                                                                                     local snapshotP586Capture6 = floorHideOffset
                                                                                                                                                     local function ragebot_update_scaled_value3()
-                                                                                                                                                        local counterEvading = getfenv().NhatCounterEvade
-                                                                                                                                                        if not antiAimFloorHide and not counterEvading then
+                                                                                                                                                        if not antiAimFloorHide then
                                                                                                                                                             return
                                                                                                                                                         end
-                                                                                                                                                        local neutralEnabled1 = counterEvading or snapshotP586Capture2:GetState()
+                                                                                                                                                        local neutralEnabled1 = snapshotP586Capture2:GetState()
                                                                                                                                                         if not neutralEnabled1 then
                                                                                                                                                             return
                                                                                                                                                         end
@@ -50760,7 +50125,7 @@ local function directEntry(...)
                                                                                                       local controlFlow509_loopStep, controlFlow509_loopLimit, controlFlow509_loopCursor, controlFlow509_iteratorValue1, controlFlow509_iteratorValue2, controlFlow509_iteratorValue3
                                                                                                       localSlot509_2 = getfenv().getconnections
                                                                                                       localSlot509_3 = capturedValue1.OnClientEvent
-                                                                                                      localSlot509_2, localSlot509_3, localSlot509_4 = (function(getConnectionsFn, signal) local okConn, connList = pcall(getConnectionsFn, signal) if okConn and type(connList) == "table" then return ipairs(connList) end return next, {}, nil end)(localSlot509_2, localSlot509_3)
+                                                                                                      localSlot509_2, localSlot509_3, localSlot509_4 = localSlot509_2(localSlot509_3)
                                                                                                       controlFlow509_nestedLoopContexts[#controlFlow509_nestedLoopContexts + 1] = { step = controlFlow509_loopStep, limit = controlFlow509_loopLimit, cursor = controlFlow509_loopCursor }
                                                                                                       controlFlow509_loopCursor = standardCoroutine.wrap(function()
                                                                                                           for iteratorKey, iteratorValue in localSlot509_2, localSlot509_3, localSlot509_4 do
