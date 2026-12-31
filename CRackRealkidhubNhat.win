@@ -7356,6 +7356,9 @@ function RK.UI_Toggle(__up)
         tweenObj = nil
         if upVal5 then
             env, tweenObj = pcall(upVal5, upVal2, upVal3)
+            if not env then
+                warn("[Nhat.win] Callback " .. tostring(upVal4 and upVal4.Text or upVal11) .. ": " .. tostring(tweenObj))
+            end
         end
         tmp, tmp2, tmp3 = pairs(tbl)
         tbl = env
@@ -69263,18 +69266,12 @@ function RK.OnUI_AutoFactoryRaid(arg1)
 end
 
 function RK.OnUI_AutoFarmGeneral(arg1)
-    _G.AutoFarmGeneral = arg1
-    local selectedFarmTarget = getgenv().Flags.selected_farm_target
-    selectedFarmTarget = selectedFarmTarget or _G.SelectedFarmTarget
-    if arg1 then
-        _G.Level = selectedFarmTarget == "Auto Level"
-        _G.Auto_Cake_Prince = selectedFarmTarget == "Cake Prince"
-        _G.AutoFarm_Bone = selectedFarmTarget == "Bones"
-    else
-        _G.Level = false
-        _G.Auto_Cake_Prince = false
-        _G.AutoFarm_Bone = false
-    end
+    _G.AutoFarmGeneral = arg1 == true
+    local flags = getgenv().Flags or {}
+    local target = _G.SelectedFarmTarget or flags.selected_farm_target or "Auto Level"
+    _G.Level = _G.AutoFarmGeneral and target == "Auto Level"
+    _G.Auto_Cake_Prince = _G.AutoFarmGeneral and target == "Cake Prince"
+    _G.AutoFarm_Bone = _G.AutoFarmGeneral and target == "Bones"
 end
 
 function RK.OnUI_AutoFarmNearest(arg1)
@@ -70916,6 +70913,9 @@ end
 
 function RK.OnUI_SelectedFarmTarget(arg1)
     _G.SelectedFarmTarget = arg1
+    if _G.AutoFarmGeneral then
+        RK.OnUI_AutoFarmGeneral(true)
+    end
 end
 
 function RK.OnUI_SelectedFightingStyle(arg1)
